@@ -1,7 +1,7 @@
 const ID = 'workshop';
-const image = /\.(png|jpe?g|gif|webp)$/i;
-const video = /\.(mp4|mov|webm|mkv)$/i;
-let root = '', library = null, current = '', lastQuery = '', cleared = false;
+const image = /\.(png|jpe?g|jfif|gif|webp|bmp|tiff?)$/i;
+const video = /\.(mp4|m4v|mov|webm|mkv|avi|wmv)$/i;
+let rootKey = '', library = null, workshopCount = 0, localCount = 0, skippedCount = 0, current = '', lastQuery = '', cleared = false;
 const get = key => String(cloudy.config.get(key) || '').trim();
 const notify = text => cloudy.ui.toast(text);
 function number(key, fallback, min, max) {
@@ -12,55 +12,139 @@ function remember() {
   try { cloudy.storage.set('selection', {id: current, cleared}); }
   catch (_) { notify('本次选择未能保存'); }
 }
+function mediaKindOf(item) {
+  if (!item || item.hasScenePkg) return '';
+  const type = String(item.type || '').trim().toLowerCase();
+  if (type && !/^(video|image|gif)$/.test(type)) return '';
+  const file = String(item.filePath || '').trim();
+  if (!file) return '';
+  if (/\.gif$/i.test(file)) return 'image';
+  if (video.test(file)) return 'video';
+  if (image.test(file)) return 'image';
+  return '';
+}
 function candidate(item, filter) {
-  const file = item.filePath || '', preview = image.test(item.previewPath) ? item.previewPath : '';
-  const pkgPath = item.scenePkgPath || '';
-  const mediaKind = item.sceneMediaKind || '';
-  const direct = !item.hasScenePkg && /^(video|image|gif|)$/.test(item.type || '');
-  if (direct && video.test(file) && (filter === 'all' || filter === 'video')) {
-    return {item, kind:'video', path:file, previewPath:preview, label:'视频'};
+  const kind = mediaKindOf(item);
+  if (!kind) return null;
+  const file = String(item.filePath || '').trim();
+  const preview = image.test(item.previewPath || '') ? item.previewPath : '';
+  if (filter === 'preview') {
+    const path = preview || (kind === 'image' ? file : '');
+    if (!path) return null;
+    return {item, kind:'image', path, previewPath:preview, label:'预览图'};
   }
-  if (item.hasScenePkg && pkgPath && filter !== 'preview') {
-    if (mediaKind === 'video' && (filter === 'all' || filter === 'video')) {
-      return {item, kind:'scene', path:pkgPath, previewPath:preview, label:'场景 · 原生视频'};
+  if (kind === 'video') {
+    if (filter === 'gif') {
+      if (preview && /\.gif$/i.test(preview)) {
+        return {item, kind:'image', path:preview, previewPath:preview, label:'动图预览'};
+      }
+      return null;
     }
-    if (mediaKind === 'image' && filter === 'all') {
-      return {item, kind:'scene', path:pkgPath, previewPath:preview, label:'场景 · 高清底图'};
-    }
-    if (filter === 'all' && preview) {
-      return {item, kind:'image', path:preview, label:'工坊预览'};
-    }
+    return {item, kind:'video', path:file, previewPath:preview, label:'动态视频'};
   }
+  // kind === 'image' (includes animated GIF files)
   if (filter === 'video') return null;
-  const useFile = direct && image.test(file) && filter !== 'preview' && (filter !== 'gif' || /\.gif$/i.test(file));
-  const path = useFile ? file : preview;
-  if (!path || (filter === 'gif' && !/\.gif$/i.test(path))) return null;
-  return {item, kind:'image', path, label:useFile ? '图片' : '工坊预览'};
+  if (filter === 'gif' && !/\.gif$/i.test(file)) return null;
+  return {item, kind:'image', path:file, previewPath:preview, label:/\.gif$/i.test(file) ? '动态图' : '图片'};
+}
+function hasLocalScan() {
+  return typeof cloudy.fs.scanLocalMedia === 'function';
+}
+function normPathKey(p) {
+  return String(p || '').trim().replace(/\\/g, '/').toLowerCase();
+}
+function scanLibrary(wDir, mDir) {
+  const seen = new Set();
+  const valid = [];
+  workshopCount = 0;
+  localCount = 0;
+  skippedCount = 0;
+
+  const pushUnique = (it, sourceKind) => {
+    if (!mediaKindOf(it)) return;
+    const key = normPathKey(it.filePath);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    valid.push(it);
+    if (sourceKind === 'local') localCount++;
+    else workshopCount++;
+  };
+
+  if (wDir) {
+    let wValid = 0;
+    try {
+      const raw = cloudy.fs.scanWorkshop(wDir);
+      const all = Array.isArray(raw) ? raw : [];
+      for (const it of all) {
+        if (mediaKindOf(it)) {
+          pushUnique(it, 'workshop');
+          wValid++;
+        } else {
+          skippedCount++;
+        }
+      }
+    } catch (_) {
+      // Allow pasting a plain local media file or non-workshop folder into workshopDir too.
+    }
+    if (hasLocalScan()) {
+      try {
+        const localItems = cloudy.fs.scanLocalMedia(wDir);
+        for (const it of (Array.isArray(localItems) ? localItems : [])) {
+          pushUnique(it, 'local');
+        }
+      } catch (_) {
+        if (wValid === 0 && !mDir) throw _;
+      }
+    }
+  }
+
+  if (mDir && hasLocalScan()) {
+    const localItems = cloudy.fs.scanLocalMedia(mDir);
+    for (const it of (Array.isArray(localItems) ? localItems : [])) {
+      pushUnique(it, 'local');
+    }
+  }
+
+  valid.sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id));
+  return valid;
 }
 function refresh(action) {
-  const dir = get('workshopDir');
-  if (dir !== root) {
-    if (root) { cloudy.ui.clearBackdrop(ID); current = ''; cleared = false; remember(); }
+  const wDir = get('workshopDir');
+  const mDir = get('mediaDir');
+  const nextKey = wDir + '\n' + mDir;
+  if (nextKey !== rootKey) {
+    if (rootKey) { cloudy.ui.clearBackdrop(ID); current = ''; cleared = false; remember(); }
     library = null;
-    root = dir;
+    workshopCount = 0;
+    localCount = 0;
+    skippedCount = 0;
+    rootKey = nextKey;
   }
-  if (!root) return notify('请先填写 Steam 工坊目录，末级为 431960');
+  if (!wDir && !mDir) return notify('请先填写 Steam 工坊目录或本地壁纸目录/文件');
   if (action === 'scan') library = null;
-  if (!library) {
-    library = cloudy.fs.scanWorkshop(root).slice().sort((a,b) => a.id.length-b.id.length || a.id.localeCompare(b.id));
-  }
+  if (!library) library = scanLibrary(wDir, mDir);
   const query = get('selectedId').toLowerCase(), filter = get('filter') || 'all';
-  const exact = query && library.find(it => it.id === query);
-  const matches = exact ? [exact] : library.filter(it => !query || String(it.title || '').toLowerCase().includes(query));
+  const exact = query && library.find(it => it.id.toLowerCase() === query);
+  const matches = exact ? [exact] : library.filter(it => !query || String(it.title || '').toLowerCase().includes(query) || String(it.filePath || '').toLowerCase().includes(query));
   let list = matches.map(it => candidate(it, filter)).filter(Boolean);
   if (!list.length && exact && filter !== 'all') {
     list = [candidate(exact, 'all')].filter(Boolean);
   }
   if (!list.length) {
-    if (!library.length) cloudy.ui.clearBackdrop(ID);
-    return notify(!library.length ? '未发现工坊项目，请检查 431960 目录' : '没有可显示的壁纸，请检查筛选条件和预览文件');
+    if (!library.length) {
+      cloudy.ui.clearBackdrop(ID);
+      return notify(skippedCount > 0 ? '未发现图片或视频壁纸（已跳过 ' + skippedCount + ' 个场景/网页项目）' : '未发现支持的媒体文件（MP4/WebM/MOV/MKV/AVI/WMV/GIF/PNG/JPG/WebP/BMP）');
+    }
+    return notify('没有符合筛选条件的图片或视频壁纸，请检查类型筛选');
   }
-  if (action === 'scan') return notify('扫描到 ' + library.length + ' 项，当前可选 ' + list.length + ' 项');
+  if (action === 'scan') {
+    const parts = [];
+    if (workshopCount > 0) parts.push('工坊 ' + workshopCount);
+    if (localCount > 0) parts.push('本地 ' + localCount);
+    const detail = parts.length ? '（' + parts.join(' / ') + '）' : '';
+    const suffix = skippedCount > 0 ? '，已忽略 ' + skippedCount + ' 个场景/网页' : '';
+    return notify('扫描到 ' + library.length + ' 项' + detail + '，当前可选 ' + list.length + ' 项' + suffix);
+  }
   const n = list.length, pos = list.findIndex(c => c.item.id === current);
   let i = Math.max(0, pos);
   if (action === 'prev') i = pos < 0 ? n-1 : (pos+n-1)%n;
@@ -75,7 +159,9 @@ function refresh(action) {
   cleared = false;
   remember();
   const title = String(pick.item.title || current).replace(/[\x00-\x1f]/g,' ').slice(0,40);
-  if (action !== 'startup' || pick.label === '工坊预览') notify((i+1)+'/'+n+' · '+title+' · '+pick.label);
+  if (action !== 'startup' || pick.label === '预览图' || pick.label === '动图预览') {
+    notify((i+1)+'/'+n+' · '+title+' · '+pick.label);
+  }
 }
 function run(action) {
   try {
@@ -86,13 +172,13 @@ function run(action) {
       return notify('已恢复默认背景，选择「应用」可恢复壁纸');
     }
     refresh(action);
-  } catch (e) { notify(/ffmpeg/i.test(String(e)) ? '视频需要 FFmpeg、Windows 原生解码或有效预览图' : '无法加载，请检查工坊目录和媒体文件，重新扫描后再应用'); }
+  } catch (e) { notify(/ffmpeg/i.test(String(e)) ? '动态视频需要 FFmpeg、Windows 原生解码或有效预览图' : '无法加载壁纸，请检查壁纸目录和媒体文件'); }
 }
 function enable(ctx) {
   const saved = cloudy.storage.get('selection') || {};
   current = saved.id || '';
   cleared = !!saved.cleared;
-  const commands = {scan:'重新扫描工坊',apply:'应用当前筛选',next:'下一张',prev:'上一张',random:'随机换一张',clear:'恢复默认背景'};
+  const commands = {scan:'重新扫描壁纸',apply:'应用当前筛选',next:'下一张',prev:'上一张',random:'随机换一张',clear:'恢复默认背景'};
   Object.keys(commands).forEach(id => {
     ctx.subscriptions.push(cloudy.ui.registerCommand({id,title:'映幕 · '+commands[id]}, () => run(id)));
   });
@@ -100,11 +186,13 @@ function enable(ctx) {
     const q = get('selectedId');
     const qChanged = q !== lastQuery;
     lastQuery = q;
-    if (!cleared || qChanged || get('workshopDir') !== root) run('config');
+    const nextKey = get('workshopDir') + '\n' + get('mediaDir');
+    if (!cleared || qChanged || nextKey !== rootKey) run('config');
   }));
   lastQuery = get('selectedId');
-  if (cleared) root = get('workshopDir');
-  else if (get('workshopDir')) run('startup');
+  const initKey = get('workshopDir') + '\n' + get('mediaDir');
+  if (cleared) rootKey = initKey;
+  else if (get('workshopDir') || get('mediaDir')) run('startup');
 }
 exports.activate = exports.onEnable = enable;
-exports.deactivate = exports.onDisable = function () { cloudy.ui.clearBackdrop(ID); library = null; };
+exports.deactivate = exports.onDisable = function () { cloudy.ui.clearBackdrop(ID); library = null; workshopCount = 0; localCount = 0; skippedCount = 0; };

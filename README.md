@@ -1,19 +1,12 @@
-# 映幕 · Wallpaper Engine（Cloudy Multi 插件）
+# 映幕 · Wallpaper Engine 1.1.0
 
-适用于带 API v1.3 的 Cloudy Multi 1.13.0 及以上 Windows PC 版。本插件不附带任何壁纸素材或 FFmpeg 二进制文件。
+适用于带 API v1.3 的 Cloudy Multi 1.13.0 及以上 PC 版。插件不附带壁纸或 FFmpeg。
 
-## 安装方式
+1. 在设置 → 插件 → 扩展插件（API v1.2 · 多音源）点击「打开目录」，把包里的 `community.wallpaper-engine` 文件夹直接复制到插件目录，确认该文件夹下直接有 manifest.json 和 index.js。请勿使用「添加插件 → 选择 zip」或「选择文件夹」，两者都面向音源插件。重新扫描并启用「映幕」。如果装过同类示例，先停用示例避免背景互相覆盖。
+2. 将 Steam 库中 `steamapps\workshop\content\431960` 的完整本地路径填入工坊目录。只选择你信任的本地内容。默认在首页和播放页显示同一张壁纸，可改为仅其中一页。
+3. 按工坊 ID 或标题片段筛选，留空选全部。通过扩展命令切换、随机或恢复默认背景。订阅变更后点「重新扫描工坊」再点「应用当前筛选」。宿主单次最多返回 500 项，单个 project.json 不超过 256 KiB。
 
-- **推荐**：在 Cloudy Multi「设置 › 插件 › 插件市场」中搜索 **映幕 · Wallpaper Engine** 一键安装，宿主会自动同步安装依赖组件 `cloudy.media.ffmpeg`。
-- **手动**：下载最新 Release 的 `cloudy-plugin-wallpaper-engine.zip`，在「设置 › 插件 › + 添加插件」中选择压缩包导入。
+视频支持 MP4、WebM、MKV、MOV，需 Cloudy 能从 PATH 找到 ffmpeg.exe，安装后需重新启动 Cloudy。视频静音循环，宿主输出 1280×720，最高 30 fps，可能裁剪竖屏视频。音乐暂停时背景继续播放。没有 FFmpeg 时依赖有效的项目预览图。仅预览模式可避免启动视频解码，GIF 仍可动。
 
-## 使用说明
+Scene、Web 和应用类只取现成预览，不运行网页、脚本或程序。不请求联网权限。索引保留在内存，持久化选择只记 ID 和是否恢复默认背景。若视频解码异常，可改为仅预览图或恢复默认背景。
 
-1. 将 Steam 库中 `steamapps\workshop\content\431960` 的本地路径填入「Wallpaper Engine 工坊目录」。
-2. 默认在首页和播放页显示同一张壁纸，可按需改为仅首页或仅播放页。
-3. 支持 Video（MP4、WebM、MKV、MOV）、GIF/图片预览以及 `scene.pkg` 内嵌视频/高清底图原生播放；仅建立本地索引，不复制大型项目文件。
-4. 通过扩展命令可进行上一张、下一张、随机切换、重新扫描工坊或恢复默认背景。
-
-## 许可证
-
-MIT
