@@ -124,6 +124,7 @@ function refresh(action) {
   if (action === 'scan') library = null;
   if (!library) library = scanLibrary(wDir, mDir);
   const query = get('selectedId').toLowerCase(), filter = get('filter') || 'all';
+  const allFiltered = library.map(it => candidate(it, filter)).filter(Boolean);
   const exact = query && library.find(it => it.id.toLowerCase() === query);
   const matches = exact ? [exact] : library.filter(it => !query || String(it.title || '').toLowerCase().includes(query) || String(it.filePath || '').toLowerCase().includes(query));
   let list = matches.map(it => candidate(it, filter)).filter(Boolean);
@@ -143,9 +144,15 @@ function refresh(action) {
     if (localCount > 0) parts.push('本地 ' + localCount);
     const detail = parts.length ? '（' + parts.join(' / ') + '）' : '';
     const suffix = skippedCount > 0 ? '，已忽略 ' + skippedCount + ' 个场景/网页' : '';
-    return notify('扫描到 ' + library.length + ' 项' + detail + '，当前可选 ' + list.length + ' 项' + suffix);
+    const avail = exact ? allFiltered.length : list.length;
+    return notify('扫描到 ' + library.length + ' 项' + detail + '，当前可选 ' + avail + ' 项' + suffix);
   }
-  const n = list.length, pos = list.findIndex(c => c.item.id === current);
+  let posID = current;
+  if ((action === 'next' || action === 'prev' || action === 'random') && exact && allFiltered.length > 0) {
+    list = allFiltered;
+    posID = current || exact.id;
+  }
+  const n = list.length, pos = list.findIndex(c => c.item.id === posID);
   let i = Math.max(0, pos);
   if (action === 'prev') i = pos < 0 ? n-1 : (pos+n-1)%n;
   if (action === 'next') i = (pos+1)%n;
@@ -154,7 +161,7 @@ function refresh(action) {
   // The host replaces the same ID after synchronous validation. Disposing an old handle would clear the new entry.
   cloudy.ui.setBackdrop({id:ID, targets:scope === 'home' || scope === 'nowplaying' ? [scope] : ['home','nowplaying'],
     kind:pick.kind, path:pick.path, previewPath:pick.previewPath || '', fit:get('fit') || 'cover',
-    fps:Math.round(number('fps',24,1,30)), opacity:number('opacity',0.88,0.05,1), dim:number('dim',0.25,0,0.9), pauseWhenAudioPaused:false});
+    fps:Math.round(number('fps',60,1,120)), opacity:number('opacity',0.88,0.05,1), dim:number('dim',0.25,0,0.9), pauseWhenAudioPaused:false});
   current = pick.item.id;
   cleared = false;
   remember();
